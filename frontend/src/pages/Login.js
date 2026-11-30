@@ -51,7 +51,20 @@ export default function Login() {
       // La redirection est portée par l'effet ci-dessus, une fois l'état
       // d'abonnement connu : on ne devine jamais où envoyer l'élève.
     } catch (err) {
-      setError(err?.response?.data?.detail || 'Email ou mot de passe incorrect.');
+      // « Email ou mot de passe incorrect » n'a de sens que si le serveur a
+      // réellement refusé les identifiants (401). Toute autre panne (serveur
+      // injoignable, erreur 5xx, route mal redirigée) ne doit pas faire croire à
+      // l'élève qu'il s'est trompé : il changerait de mot de passe pour rien.
+      const status = err?.response?.status;
+      const detail = err?.response?.data?.detail;
+      if (status === 401 || status === 400) {
+        setError(typeof detail === 'string' ? detail : 'Email ou mot de passe incorrect.');
+      } else {
+        setError(
+          `Connexion impossible pour le moment${status ? ` (erreur ${status})` : ' (serveur injoignable)'}. ` +
+          "Tes identifiants ne sont pas en cause : réessaie dans un instant ou écris-nous."
+        );
+      }
       setIsLoading(false);
     }
   };
