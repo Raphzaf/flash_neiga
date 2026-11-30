@@ -230,52 +230,6 @@ def provision_subscription(db: Session, transaction: TransactionDB) -> Optional[
     return subscription
 
 
-def issue_invoice_safely(db: Session, transaction: TransactionDB) -> None:
-    """Émet la facture d'un paiement encaissé, sans jamais compromettre le paiement.
-
-    À appeler APRÈS le commit du paiement : l'émission a besoin de la transaction
-    et de l'abonnement déjà en base, et elle committe pour son propre compte
-    (l'attribution du numéro dépend de la contrainte d'unicité).
-
-    Un échec ici — mentions légales non renseignées, base indisponible — ne doit
-    jamais faire échouer l'encaissement : l'élève a payé, il doit avoir son accès.
-    Les factures manquantes se rattrapent avec /api/admin/invoices/generate.
-    """
-    try:
-        import invoicing
-    except ImportError:  # pragma: no cover - import depuis la racine du dépôt
-        from backend import invoicing
-
-    if (transaction is None or transaction.status != "completed"
-            or not transaction.amount or not transaction.plan_id):
-        return
-    try:
-        # La session est indispensable : l'identité de l'entreprise est saisie
-        # dans le CRM et conservée en base. Sans elle, seul un cache de 30 s
-        # était consulté, et la plupart des paiements repartaient sans facture.
-        if not invoicing.invoicing_configured(db):
-            logger.info(
-                "Facture non émise pour %s : identité de l'entreprise incomplète (%s). "
-                "Renseigne-la dans le CRM ; le balayage périodique rattrapera la facture.",
-                transaction.id, ", ".join(invoicing.missing_issuer_fields(db)),
-            )
-            return
-        plan_name = (HYP_PLANS.get(transaction.plan_id or "") or {}).get("name")
-        invoice = invoicing.issue_invoice(db, transaction, plan_name=plan_name)
-        logger.info("Facture %s émise pour le paiement %s", invoice.number, transaction.id)
-        # Remise au client : la facture part par e-mail dès l'émission. Un
-        # échec est consigné sur la facture et retenté par le balayage
-        # périodique — il n'affecte jamais le paiement.
-        invoicing.send_invoice_email(db, invoice)
-    except Exception as exc:
-        logger.error("Facture non émise pour le paiement %s : %s — à rattraper via "
-                     "/api/admin/invoices/generate", transaction.id, exc, exc_info=True)
-        try:
-            db.rollback()
-        except Exception:
-            pass
-
-
 def _hyp_coin(currency: str) -> int:
     """Map an ISO currency code to the HYP `Coin` code (defaults to ILS)."""
     return CURRENCY_TO_COIN.get((currency or "ILS").upper(), 1)
@@ -844,7 +798,6 @@ async def create_payment(
             user_id=request.user_id, user_email=user_email, transaction_id=transaction.id,
         )
         db.commit()
-        issue_invoice_safely(db, transaction)
         logger.info("Accès offert via le code %s pour %s", applied_promo.code, user_email)
         return CreatePaymentResponse(
             payment_url=None,
@@ -989,7 +942,7 @@ async def process_hyp_callback(data: Dict[str, Any], db: Session):
     #
     # Seule exception : un NOUVEAU prélèvement sur une commande déjà payée —
     # c'est le renouvellement de l'abonnement (הוראת קבע). Il a son propre
-    # identifiant HYP, et donne lieu à son propre paiement et sa propre facture.
+    # identifiant HYP, et donne lieu à son propre paiement.
     if transaction.status == "completed":
         if is_renewal_charge(db, transaction, data):
             return process_renewal(db, transaction, data)
@@ -1065,7 +1018,6 @@ async def process_hyp_callback(data: Dict[str, Any], db: Session):
         db.commit()
         if subscription is not None and subscription.auto_renew:
             fetch_card_token(db, subscription, hyp_transaction_id)
-        issue_invoice_safely(db, transaction)
         logger.info(f"Transaction {transaction_id} completed successfully")
 
         return {"status": "success", "message": "Payment completed"}
@@ -1145,13 +1097,6 @@ def provision_renewal(db: Session, renewal: TransactionDB) -> Optional[Subscript
     current.end_date = end_date
     current.status = "active"
     current.canceled_at = None
-    # La facture du renouvellement porte la période payée, pas toute la durée
-    # de l'abonnement depuis son ouverture.
-    renewal.event_data = {
-        **(renewal.event_data or {}),
-        "period_start": base.isoformat(),
-        "period_end": end_date.isoformat(),
-    }
     current.updated_at = now
     db.add(current)
     logger.info("Abonnement %s renouvelé jusqu'au %s", current.id, end_date)
@@ -1159,7 +1104,7 @@ def provision_renewal(db: Session, renewal: TransactionDB) -> Optional[Subscript
 
 
 def process_renewal(db: Session, original: TransactionDB, data: Dict[str, Any]) -> Dict[str, str]:
-    """Enregistre un prélèvement de renouvellement : paiement, accès, facture."""
+    """Enregistre un prélèvement de renouvellement : paiement et accès."""
     hyp_id = str(data.get("Id") or data.get("id")).strip()
     try:
         amount = float(str(data.get("Amount") or data.get("amount") or "").replace(",", "."))
@@ -1195,8 +1140,6 @@ def process_renewal(db: Session, original: TransactionDB, data: Dict[str, Any]) 
         subscription.transaction_id = renewal.id
     db.commit()
 
-    # Chaque mois payé donne sa facture, envoyée au client.
-    issue_invoice_safely(db, renewal)
     logger.info("Renouvellement %s enregistré (commande d'origine %s, %s %s)",
                 renewal.id, original.id, amount, renewal.currency)
     return {"status": "success", "message": "Renewal recorded"}
@@ -1356,10 +1299,6 @@ async def claim_payment(request: ClaimAccessRequest, db: Session = Depends(get_d
     db.commit()
     if subscription is not None and subscription.auto_renew:
         fetch_card_token(db, subscription, transaction.hyp_transaction_id)
-
-    # Le paiement n'avait pas de compte à l'encaissement : sa facture n'a donc
-    # pas pu porter de client. Maintenant qu'il est rattaché, on l'émet.
-    issue_invoice_safely(db, transaction)
 
     logger.info("Paiement %s rattaché au compte %s", transaction.id, email)
 

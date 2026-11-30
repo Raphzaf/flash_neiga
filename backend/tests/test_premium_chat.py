@@ -1,13 +1,11 @@
 """
-Le chat « prof 24h/24 » est réservé au Premium, et seuls les vrais paiements
-sont facturés.
+Le chat « prof 24h/24 » est réservé au Premium.
 
 1. Un élève Standard garde ses leçons mais pas le chat : 403 explicite, que le
    front transforme en invitation à passer au Premium.
 2. Un élève Premium (et les anciennes formules avec coaching) y a accès.
 3. /api/subscriptions/me indique au front si le chat est inclus.
 4. L'ancien webhook Verifone, non signé, n'enregistre plus rien.
-5. Une transaction sans formule n'est jamais facturée.
 """
 import sys
 from datetime import datetime, timedelta
@@ -21,11 +19,9 @@ from sqlalchemy.orm import sessionmaker
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-import app_settings  # noqa: E402
-import invoicing  # noqa: E402
 from server import app  # noqa: E402
 from database import Base, get_db  # noqa: E402
-from models import AppSettingDB, InvoiceDB, SubscriptionDB, TransactionDB, UserDB, User  # noqa: E402
+from models import SubscriptionDB, TransactionDB, UserDB, User  # noqa: E402
 from auth import get_current_user  # noqa: E402
 import routes.ai_coach as ai_coach  # noqa: E402
 
@@ -56,12 +52,10 @@ def db(monkeypatch):
     session = TestingSessionLocal()
     session.add(UserDB(id="u1", email="eleve@test.fr", hashed_password="x"))
     session.commit()
-    app_settings.invalidate_cache()
     try:
         yield session
     finally:
         session.close()
-        app_settings.invalidate_cache()
         app.dependency_overrides = previous
 
 
@@ -120,17 +114,3 @@ def test_verifone_webhook_records_nothing(db):
                            json={"order_id": "fake", "status": "completed", "amount": "999"})
     assert response.status_code == 410
     assert db.query(TransactionDB).count() == 0
-
-
-def test_transaction_without_plan_is_never_invoiced(db):
-    db.add(AppSettingDB(key="INVOICE_COMPANY_NAME", value="Flash Neiga Ltd"))
-    db.add(AppSettingDB(key="INVOICE_COMPANY_LEGAL_ID", value="515123456"))
-    db.add(TransactionDB(id="fake", amount=999.0, currency="ILS", status="completed",
-                         completed_at=datetime.utcnow()))
-    db.add(TransactionDB(id="real", user_id="u1", plan_id="basic_14d", amount=69.0,
-                         currency="ILS", status="completed", completed_at=datetime.utcnow()))
-    db.commit()
-    app_settings.invalidate_cache()
-    result = invoicing.generate_missing_invoices(db)
-    assert result["factures_creees"] == 1
-    assert [i.transaction_id for i in db.query(InvoiceDB).all()] == ["real"]

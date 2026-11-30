@@ -7,7 +7,7 @@ Ce qui est vérifié :
    renouvellement et enregistre la carte (token HYP). Un paiement ancien,
    sans ce consentement, n'est jamais prélevé.
 2. À l'échéance : un prélèvement au prix plein de la formule, l'accès
-   prolongé d'une période à partir de la fin de la précédente, une facture.
+   prolongé d'une période à partir de la fin de la précédente.
 3. Rien avant l'échéance ; rien après résiliation ; réactivation possible.
 4. Carte refusée : nouvelle tentative le lendemain, arrêt après trois.
 5. Pas de réponse de HYP : aucune nouvelle tentative (jamais de double
@@ -27,11 +27,10 @@ from sqlalchemy.orm import sessionmaker
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-import app_settings  # noqa: E402
 import renewals  # noqa: E402
 from server import app  # noqa: E402
 from database import Base, get_db  # noqa: E402
-from models import AppSettingDB, InvoiceDB, SubscriptionDB, TransactionDB, UserDB, User  # noqa: E402
+from models import SubscriptionDB, TransactionDB, UserDB, User  # noqa: E402
 from auth import get_current_user, get_current_user_optional, require_admin  # noqa: E402
 import routes.hyp_payments as hyp  # noqa: E402
 
@@ -80,8 +79,6 @@ def fake_hyp(monkeypatch):
 
 @pytest.fixture
 def db(monkeypatch, fake_hyp):
-    for key in app_settings.ALLOWED_KEYS:
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv("SMTP_HOST", raising=False)
     previous = dict(app.dependency_overrides)
     app.dependency_overrides[get_db] = override_get_db
@@ -92,15 +89,11 @@ def db(monkeypatch, fake_hyp):
     Base.metadata.create_all(bind=engine)
     session = TestingSessionLocal()
     session.add(UserDB(id="u1", email="sarah@test.fr", hashed_password="x", first_name="Sarah"))
-    session.add(AppSettingDB(key="INVOICE_COMPANY_NAME", value="Flash Neiga Ltd"))
-    session.add(AppSettingDB(key="INVOICE_COMPANY_LEGAL_ID", value="515123456"))
     session.commit()
-    app_settings.invalidate_cache()
     try:
         yield session
     finally:
         session.close()
-        app_settings.invalidate_cache()
         app.dependency_overrides = previous
 
 
@@ -178,10 +171,6 @@ def test_due_subscription_is_charged_and_extended(db, fake_hyp):
     renewal = db.query(TransactionDB).filter(TransactionDB.event_type == "payment.renewal").one()
     assert renewal.status == "completed" and renewal.hyp_transaction_id == "hyp-r1"
 
-    invoice = db.query(InvoiceDB).filter(InvoiceDB.transaction_id == renewal.id).one()
-    assert invoice.service_start == end_before
-    assert invoice.service_end == end_before + timedelta(days=14)
-
 
 def test_renews_every_period_until_cancelled(db, fake_hyp):
     _, sub = _buy(db, plan_id="basic_21d", amount=89.0)
@@ -189,7 +178,6 @@ def test_renews_every_period_until_cancelled(db, fake_hyp):
         renewals.run_due_renewals(db, now=_at(sub))
         db.refresh(sub)
     assert len(fake_hyp.charges) == 3
-    assert db.query(InvoiceDB).count() == 4  # premier paiement + 3 renouvellements
 
     assert client.post("/api/profile/subscription/cancel").status_code == 200
     db.refresh(sub)
@@ -258,7 +246,6 @@ def test_declined_card_retries_then_stops(db, fake_hyp):
     assert outcomes == ["declined", "declined", "stopped"]
     assert not sub.auto_renew and sub.next_renewal is None
     assert sub.end_date == end_before  # aucun jour offert sans paiement
-    assert db.query(InvoiceDB).count() == 1
     assert db.query(TransactionDB).filter(TransactionDB.status == "failed").count() == 3
 
 
@@ -310,7 +297,6 @@ def test_admin_confirms_charge_after_checking_hyp(db, fake_hyp):
     assert response.status_code == 200
     db.refresh(sub)
     assert sub.end_date == end_before + timedelta(days=14)
-    assert db.query(InvoiceDB).filter(InvoiceDB.transaction_id == attempt.id).count() == 1
 
     fake_hyp.fail_network = False
     renewals.run_due_renewals(db, now=_at(sub))
