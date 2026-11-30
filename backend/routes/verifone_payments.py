@@ -132,8 +132,7 @@ async def verifone_webhook(request: Request):
 
     Ce point d'entrée enregistrait n'importe quelle requête comme un paiement,
     sans aucune vérification de signature : des « paiements » inventés
-    faussaient le chiffre d'affaires, et le balayage de facturation aurait pu
-    leur émettre de vraies factures numérotées. Rien n'est plus enregistré.
+    faussaient le chiffre d'affaires. Rien n'est plus enregistré.
     """
     logger.warning("Webhook Verifone reçu alors qu'il est désactivé — ignoré.")
     raise HTTPException(status_code=410, detail="Verifone n'est plus utilisé : webhook désactivé.")

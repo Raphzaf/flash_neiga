@@ -3,9 +3,8 @@ Renouvellement automatique des abonnements (Flash Neiga).
 
 Un abonnement se renouvelle comme sur n'importe quelle plateforme : à la fin
 de chaque période (14, 21 ou 30 jours selon la formule), la carte de l'élève
-est prélevée du prix de sa formule, l'accès est prolongé d'une période, et la
-facture lui est envoyée. Cela continue jusqu'à ce qu'il résilie depuis son
-profil.
+est prélevée du prix de sa formule et l'accès est prolongé d'une période.
+Cela continue jusqu'à ce qu'il résilie depuis son profil.
 
 HYP ne sait prélever automatiquement qu'au mois (paramètre `freq`, en mois) :
 impossible pour 14 ou 21 jours. On applique donc la méthode prévue par HYP
@@ -233,7 +232,7 @@ def renew_subscription(db: Session, subscription: SubscriptionDB, now: Optional[
             db.commit()
             return _declined(db, subscription, now, f"Carte refusée (CCode={result.get('CCode')})", user=user)
 
-        # 3. Payé : accès prolongé d'une période, facture émise et envoyée.
+        # 3. Payé : accès prolongé d'une période.
         attempt.status = "completed"
         attempt.completed_at = datetime.utcnow()
         subscription.end_date = period_end
@@ -242,7 +241,6 @@ def renew_subscription(db: Session, subscription: SubscriptionDB, now: Optional[
         subscription.renewal_error = None
         subscription.updated_at = datetime.utcnow()
         db.commit()
-        hyp.issue_invoice_safely(db, attempt)
         logger.info("Abonnement %s renouvelé jusqu'au %s (%s %s)",
                     subscription.id, period_end, amount, currency)
         return "renewed"
@@ -306,7 +304,7 @@ def resolve_attempt(db: Session, attempt: TransactionDB, charged: bool,
     """Tranche un prélèvement resté sans réponse, après vérification dans HYP.
 
     `charged` : la carte a bien été débitée (visible dans HYP). L'accès est alors
-    prolongé et la facture émise ; sinon la tentative est abandonnée et le
+    prolongé ; sinon la tentative est abandonnée et le
     renouvellement reprend à la prochaine échéance.
     """
     if attempt.event_type != "payment.renewal" or attempt.status != "processing":
@@ -329,7 +327,6 @@ def resolve_attempt(db: Session, attempt: TransactionDB, charged: bool,
             subscription.renewal_error = None
             subscription.renewal_failures = 0
         db.commit()
-        hyp.issue_invoice_safely(db, attempt)
     else:
         attempt.status = "failed"
         if subscription is not None:

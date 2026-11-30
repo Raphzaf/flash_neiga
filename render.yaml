@@ -34,7 +34,7 @@ services:
         value: "https://app.flash-neiga.com/payment/failure"
       - key: HYP_CALLBACK_URL
         value: "https://flash-neiga-backend.onrender.com/api/payments/hyp/callback"
-      # Envoi des factures aux clients (à renseigner dans le tableau de bord Render)
+      # Envoi d'e-mails à l'élève, avis de carte refusée (à renseigner dans le tableau de bord Render)
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

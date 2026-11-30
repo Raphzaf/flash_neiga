@@ -1,8 +1,8 @@
 """
 Envoi d'e-mails transactionnels (Flash Neiga).
 
-Sert aujourd'hui à une seule chose, mais elle est légale : remettre sa facture
-au client, à chaque paiement et à chaque renouvellement.
+Sert à prévenir l'élève quand le renouvellement de son abonnement a été refusé
+par sa carte (voir `renewals.py`).
 
 Le transport est un simple serveur SMTP, configuré par variables
 d'environnement — n'importe quel fournisseur convient (Gmail Workspace, Brevo,
@@ -12,14 +12,12 @@ Resend, OVH, Mailgun…) :
     SMTP_PORT       587            (465 = SSL direct, 587 = STARTTLS)
     SMTP_USER       identifiant
     SMTP_PASSWORD   mot de passe / clé SMTP
-    SMTP_FROM       "Flash Neiga <factures@flash-neiga.com>"
+    SMTP_FROM       "Flash Neiga <contact@flash-neiga.com>"
     SMTP_REPLY_TO   (facultatif) adresse de réponse
     SMTP_BCC        (facultatif) copie cachée, par ex. la comptable
     SMTP_COPY_TO    copie cachée systématique au bureau (défaut flashneiga@gmail.com)
 
-Sans SMTP_HOST, rien n'est envoyé : la facture reste émise, téléchargeable
-depuis le profil de l'élève, et l'envoi sera retenté dès que le serveur SMTP
-sera renseigné.
+Sans SMTP_HOST, rien n'est envoyé.
 """
 from __future__ import annotations
 

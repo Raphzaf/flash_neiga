@@ -92,10 +92,6 @@ try:
 except ImportError:
     from backend.routes.profile import router as profile_router
 try:
-    from routes.invoices import router as invoices_router
-except ImportError:
-    from backend.routes.invoices import router as invoices_router
-try:
     from routes.admin_crm import router as admin_crm_router
 except ImportError:
     from backend.routes.admin_crm import router as admin_crm_router
@@ -173,7 +169,6 @@ app.include_router(ai_coach_router)
 app.include_router(trap_questions_router)
 app.include_router(profile_router)
 app.include_router(admin_crm_router)
-app.include_router(invoices_router)
 
 
 # ===== Health Check Endpoint =====
@@ -281,16 +276,6 @@ def load_questions_from_data_v3(db: Session):
     
     db.commit()
     return imported
-
-
-def _load_plan_names():
-    """Intitulés des formules, pour les factures émises en arrière-plan."""
-    plans_file = Path(__file__).parent.parent / "hyp_plans.json"
-    try:
-        with open(plans_file, "r", encoding="utf-8") as f:
-            return {pid: (p or {}).get("name") or pid for pid, p in json.load(f).items()}
-    except Exception:
-        return {}
 
 
 @app.on_event("startup")
@@ -560,45 +545,32 @@ async def startup():
     asyncio.create_task(enrich_images_async())
     logger.info("📝 Step 5: Image enrichment scheduled in background")
     
-    # Step 6: Renouvellements automatiques et facturation, chaque heure. Les
-    # abonnements arrivés à échéance sont prélevés ; chaque paiement (et
-    # chaque renouvellement) est facturé et envoyé au client dès l'encaissement ;
-    # ce balayage rattrape ce qui aurait échoué (SMTP indisponible, identité de
-    # l'entreprise renseignée après coup).
-    async def billing_sweep_loop():
+    # Step 6: Renouvellements automatiques, chaque heure : les abonnements
+    # arrivés à échéance sont prélevés.
+    async def renewal_sweep_loop():
         interval = int(os.environ.get("BILLING_SWEEP_INTERVAL_SECONDS", "3600") or 3600)
         await asyncio.sleep(60)  # laisser le démarrage se terminer
         while True:
             def sweep():
-                try:
-                    import invoicing
-                except ImportError:  # pragma: no cover
-                    from backend import invoicing
                 try:
                     import renewals
                 except ImportError:  # pragma: no cover
                     from backend import renewals
                 session = SessionLocal()
                 try:
-                    # D'abord les prélèvements arrivés à échéance : leurs
-                    # factures partent dans la foulée.
                     renewed = renewals.run_due_renewals(session)
                     if renewed:
                         logger.info("🔁 Renouvellements automatiques : %s", renewed)
-                    plans = _load_plan_names()
-                    result = invoicing.run_billing_sweep(session, plan_names=plans)
-                    if result.get("factures_creees") or result.get("envoyees") or result.get("echecs"):
-                        logger.info("🧾 Balayage de facturation : %s", result)
                 except Exception as exc:
-                    logger.error("Balayage de facturation en échec : %s", exc, exc_info=True)
+                    logger.error("Balayage des renouvellements en échec : %s", exc, exc_info=True)
                 finally:
                     session.close()
             await asyncio.to_thread(sweep)
             await asyncio.sleep(max(interval, 300))
 
     if os.environ.get("BILLING_SWEEP_DISABLED", "").lower() not in ("1", "true", "yes"):
-        asyncio.create_task(billing_sweep_loop())
-        logger.info("📝 Step 6: Billing sweep scheduled (factures manquantes + envoi)")
+        asyncio.create_task(renewal_sweep_loop())
+        logger.info("📝 Step 6: Renewal sweep scheduled")
 
     logger.info("=" * 70)
     logger.info("🚀 Application startup complete!")
